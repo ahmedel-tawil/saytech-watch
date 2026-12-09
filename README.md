@@ -91,11 +91,19 @@ gh workflow disable watch.yml -R ahmedel-tawil/saytech-watch
 gh workflow enable  watch.yml -R ahmedel-tawil/saytech-watch
 ```
 
+A paused workflow stays paused: the weekly keepalive skips it (see below).
+
 ## The 60-day rule (keepalive)
 
 GitHub disables scheduled workflows in a public repository after 60 days without repository activity.
 [`keepalive.yml`](.github/workflows/keepalive.yml) runs weekly and re-enables both workflows through the API, with
 `actions: write` and nothing else: no commits, no `contents` permission.
+
+It never undoes a deliberate pause. [`keepalive.sh`](keepalive.sh) reads each workflow's state first and enables
+only `active` (the call that keeps it alive) or `disabled_inactivity` (switched off by the 60-day rule). A workflow
+paused with `gh workflow disable` is `disabled_manually`: it is left alone, and the run log says
+`skipped: watch.yml is disabled_manually`. Errors print the HTTP status code only. To see what it would do:
+`DRY_RUN=true GITHUB_REPOSITORY=ahmedel-tawil/saytech-watch ./keepalive.sh` (reads the states, changes nothing).
 
 **Caveat:** GitHub does not document that this API call resets the 60-day timer. It is established community
 practice (the API mode of the keepalive tools). If it ever stops working, the Actions tab shows "This scheduled

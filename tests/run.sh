@@ -171,5 +171,23 @@ check "  ...RECOVERED ~7 h 45 min (the cancelled 15 min count)" [ "$(count 'RECO
 simulate 3 0
 check "3 failing runs: DOWN, no reminder, RECOVERED ~45 min"   [ "$(count 'DOWN from outside')" = 1 ] && [ "$(count 'STILL DOWN')" = 0 ] && [ "$(count 'RECOVERED (down for ~45 min)')" = 1 ]
 
+# --- keepalive.sh (fake gh) --------------------------------------------------------------------------------------
+keep() {
+  : > "$FAKE_GH_LOG"
+  out=$(env -i PATH="$GHPATH" FAKE_GH_LOG="$FAKE_GH_LOG" GITHUB_REPOSITORY=owner/saytech-watch "$@" ./keepalive.sh 2>&1)
+  rc=$?; err=""; calls=$(grep -c '^ENABLE ' "$FAKE_GH_LOG")
+}
+keep FAKE_STATE_watch_yml=active FAKE_STATE_keepalive_yml=disabled_inactivity
+check "keepalive: active and disabled_inactivity are enabled" [ "$rc" = 0 ] && [ "$calls" = 2 ]
+keep FAKE_STATE_watch_yml=disabled_manually FAKE_STATE_keepalive_yml=active
+check "keepalive: a manual pause is left alone"               [ "$rc" = 0 ] && [ "$calls" = 1 ] && grep -q '^ENABLE keepalive.yml$' "$FAKE_GH_LOG"
+check "  ...and it says so"                                   grep -q 'skipped: watch.yml is disabled_manually' <<<"$out"
+keep FAKE_STATE_watch_yml=disabled_fork
+check "keepalive: an unknown state is left alone and named"    [ "$calls" = 1 ] && grep -q 'skipped: watch.yml (state: disabled_fork)' <<<"$out"
+keep DRY_RUN=true
+check "keepalive: dry run enables nothing"                    [ "$calls" = 0 ] && grep -q 'would enable: watch.yml (was active)' <<<"$out"
+keep FAKE_GH_FAIL=404
+check "keepalive: unreadable state: red, status code only"    [ "$rc" = 1 ] && [ "$calls" = 0 ] && grep -q 'state unreadable (HTTP 404)' <<<"$out" && ! grep -q SECRET-RESPONSE <<<"$out"
+
 echo "----"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
