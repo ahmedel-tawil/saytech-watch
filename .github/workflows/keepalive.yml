@@ -1,0 +1,27 @@
+# GitHub disables scheduled workflows in a public repo after 60 days without repository activity. Weekly, this
+# re-enables both workflows through the API: no commits, no contents permission. (That the enable call resets the
+# 60-day timer is established community practice, not documented by GitHub: see the README for the fallback.)
+name: keepalive
+
+on:
+  schedule:
+    - cron: "37 5 * * 1" # Mondays 05:37 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write # only to call "enable workflow" on this repo's own workflows
+    steps:
+      - name: Re-enable the scheduled workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in watch.yml keepalive.yml; do
+            gh api --method PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/enable"
+            echo "enabled: ${wf}"
+          done
