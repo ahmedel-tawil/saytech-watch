@@ -1,0 +1,61 @@
+# The outside watcher. Triggers: the schedule and a manual run ONLY. Never pull_request / pull_request_target:
+# this repo is public and the job holds the Telegram secrets.
+name: watch
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: print the alert instead of sending it"
+        type: boolean
+        default: true
+      extra_url:
+        description: "Optional: one more https URL to check in this run only (e.g. a bad one, to test alerting)"
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read # read the outcome of the previous scheduled runs (the alert state); nothing else
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Outcome of the previous scheduled runs
+        id: prev
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # newest first, this run excluded; on any API error: empty (= treat as the first failure: alert)
+          conclusions=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/watch.yml/runs?event=schedule&status=completed&per_page=24" \
+            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID}) | .conclusion] | join(\" \")" 2>/dev/null) \
+            || conclusions=""
+          echo "previous: ${conclusions:-none}"
+          echo "conclusions=${conclusions}" >> "$GITHUB_OUTPUT"
+
+      - name: Check
+        env:
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+          EXTRA_URL: ${{ inputs.extra_url }}
+          WATCH_STATUS: ${{ vars.WATCH_STATUS }}
+          PREV_CONCLUSIONS: ${{ steps.prev.outputs.conclusions }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: ./watch.sh
