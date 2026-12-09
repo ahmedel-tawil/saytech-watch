@@ -27,18 +27,22 @@ One Telegram message, without a repeat storm:
 | Situation | Message |
 |---|---|
 | first failing run | 🔴 **DOWN from outside**, with each failing URL and curl's reason |
-| still failing | nothing, except every 4th failing run (≈ hourly): 🔴 **STILL DOWN (~N min)** |
-| first passing run after failures | ✅ **RECOVERED (failing for ~N min)** |
+| still failing | nothing, except once each time another hour of downtime has passed: 🔴 **STILL DOWN (~2 h 0 min)** |
+| first passing run after failures | ✅ **RECOVERED (down for ~3 h 15 min)** |
 
 A failing run also ends red. GitHub then sends its own "workflow failed" email to the user who last changed the
 schedule, which is a second channel if Telegram itself is down.
 
-**Why it works this way:** the state ("is this the first failure?") is read from this workflow's own history: the
-outcomes of the previous scheduled runs, through the API, with `actions: read`. That needs no cache, no artifact, no
-commits and no extra action. The cost is that the state covers all URLs together: if a second URL starts failing
-while the first is already down, it shows up in the next hourly reminder, not in an alert of its own. Cancelled or
-timed-out runs neither count nor break the streak. If the history can't be read, the run assumes a first failure
-and alerts (fail loud, not silent).
+**Why it works this way:** the state ("is this the first failure? since when?") is read from this workflow's own
+history: the previous scheduled runs and their start times, through the API, with `actions: read`
+([`history.sh`](history.sh)). That needs no cache, no artifact, no commits and no extra action. It pages back to the
+last successful run, so the outage is measured in **time** from the first failed run: a late or skipped schedule
+doesn't shift the reminders, and a long outage keeps its real length (after ~10 days of history without a success
+it says "at least"). Cancelled or timed-out runs neither count nor break the streak. The cost is that the state
+covers all URLs together: if a second URL starts failing while the first is already down, it shows up in the next
+hourly reminder, not in an alert of its own. If the history can't be read, the log says
+`history unreadable (HTTP <code>)` (the status code only) and a failing run alerts as if new, saying the history
+could not be read (fail loud, not silent).
 
 ## Switch the status.saytech.ae check on or off
 
@@ -73,7 +77,8 @@ gh run watch -R ahmedel-tawil/saytech-watch
 Set `-f dry_run=false` to send one real test message through the real channel. A manual run never changes the
 alert state: only scheduled runs are counted.
 
-Locally (needs bash, curl, python3), against a fake server that also stands in for Telegram:
+Locally (needs bash, curl, python3, jq), against a fake server that also stands in for Telegram, and a fake `gh`
+that serves run history and workflow states (it runs the real `--jq` filters through jq):
 
 ```bash
 tests/run.sh

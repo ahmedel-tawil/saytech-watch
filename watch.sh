@@ -6,14 +6,16 @@
 #
 # Environment (all optional; the workflow sets only the first group):
 #   EVENT               schedule | workflow_dispatch                      (default: workflow_dispatch)
-#   PREV_CONCLUSIONS    conclusions of the previous completed SCHEDULED runs, newest first, space separated
+#   PREV_RUNS           the previous completed SCHEDULED runs, newest first, as "conclusion:start-epoch" words
+#                       (history.sh prints this; it pages back to the last success)
+#   HISTORY             "unreadable" when history.sh failed: a failure is then reported as new (fail loud)
 #   DRY_RUN             "true": never send, print the message instead
 #   WATCH_STATUS        "on": also check STATUS_URL (switched on once status.saytech.ae is deployed)
 #   EXTRA_URL           one more https URL for this run only (e.g. a deliberately bad one, to test alerting)
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID   repo secrets; if either is empty, nothing is sent (a warning instead)
 #   RUN_URL             link to this run, put in the message
 #   --- for local tests only (the workflow never sets these):
-#   API_URL, STATUS_URL, TELEGRAM_API, REMIND_EVERY, RUN_MINUTES
+#   API_URL, STATUS_URL, TELEGRAM_API, REMIND_MINUTES, NOW
 set -uo pipefail
 
 API_URL=${API_URL:-https://api.saytech.ae/api/health/}
@@ -21,8 +23,8 @@ STATUS_URL=${STATUS_URL:-https://status.saytech.ae/healthz}
 TELEGRAM_API=${TELEGRAM_API:-https://api.telegram.org}
 EVENT=${EVENT:-workflow_dispatch}
 DRY_RUN=${DRY_RUN:-false}
-REMIND_EVERY=${REMIND_EVERY:-4}   # while down, remind every 4th run: ~hourly at */15
-RUN_MINUTES=${RUN_MINUTES:-15}    # the schedule's period, for the "down for ~N min" text
+REMIND_MINUTES=${REMIND_MINUTES:-60}  # while down, one reminder each time another hour of downtime has passed
+NOW=${NOW:-$(date +%s)}
 UA="saytech-watch (+https://github.com/ahmedel-tawil/saytech-watch)"
 
 targets=("$API_URL")
@@ -57,16 +59,38 @@ for url in "${targets[@]}"; do
   rm -f "$errfile"
 done
 
-# --- how long has it been down? (consecutive failed scheduled runs before this one) -----------------------------
-# cancelled / timed_out / skipped runs say nothing about the targets: they neither count nor break the streak.
-prev_failures=0
-for conclusion in ${PREV_CONCLUSIONS:-}; do
+# --- how long has it been down? -------------------------------------------------------------------------------
+# By TIME, not by a count of runs: GitHub delays and skips scheduled runs, and a count breaks once the outage is
+# longer than the history read. The streak is the failed runs since the last success; it started when the oldest
+# of them started. cancelled / timed_out / skipped runs say nothing about the targets: they neither count nor
+# break the streak. No success in view (a very long outage): "at least" since the oldest failed run seen.
+streak_start=""   # start of the oldest failed run of the current streak
+last_failed=""    # start of the newest previous failed run
+seen_success=false
+for run in ${PREV_RUNS:-}; do
+  conclusion=${run%%:*}
+  started=${run#*:}
+  [[ "$started" =~ ^[0-9]+$ ]] || continue
   case "$conclusion" in
-    failure) prev_failures=$((prev_failures + 1)) ;;
-    success) break ;;
+    failure)
+      streak_start=$started
+      [ -n "$last_failed" ] || last_failed=$started
+      ;;
+    success) seen_success=true; break ;;
     *) continue ;;
   esac
 done
+
+# "1 h 15 min", "45 min"
+fmt_minutes() {
+  local m=$(($1 / 60))
+  if [ "$m" -ge 60 ]; then echo "$((m / 60)) h $((m % 60)) min"; else echo "${m} min"; fi
+}
+down_for=""
+if [ -n "$streak_start" ]; then
+  down_for="~$(fmt_minutes $((NOW - streak_start)))"
+  [ "$seen_success" = true ] || down_for="at least $(fmt_minutes $((NOW - streak_start)))"
+fi
 
 send() {
   local text=$1
@@ -100,18 +124,21 @@ link=""
 if [ "${#failed[@]}" -gt 0 ]; then
   if [ "$EVENT" != "schedule" ]; then
     send "🔴 saytech-watch (manual run): ${#failed[@]} check(s) failing"$'\n'"${report}${link}"
-  elif [ "$prev_failures" -eq 0 ]; then
-    send "🔴 saytech-watch: DOWN from outside"$'\n'"${report}Next reminder in ~$((REMIND_EVERY * RUN_MINUTES)) min while it stays down.${link}"
-  elif [ $((prev_failures % REMIND_EVERY)) -eq 0 ]; then
-    send "🔴 saytech-watch: STILL DOWN (~$(((prev_failures + 1) * RUN_MINUTES)) min)"$'\n'"${report}${link}"
+  elif [ -z "$streak_start" ]; then
+    note=""
+    [ "${HISTORY:-}" = "unreadable" ] && note="(The run history could not be read: this may not be new.)"$'\n'
+    send "🔴 saytech-watch: DOWN from outside"$'\n'"${report}${note}Reminders every ${REMIND_MINUTES} min while it stays down.${link}"
+  elif [ $(((NOW - streak_start) / (REMIND_MINUTES * 60))) -gt $(((last_failed - streak_start) / (REMIND_MINUTES * 60))) ]; then
+    # another REMIND_MINUTES of downtime has passed since the previous failed run
+    send "🔴 saytech-watch: STILL DOWN (${down_for})"$'\n'"${report}${link}"
   else
-    echo "still failing (run $((prev_failures + 1)) in a row): no message this time, reminders every ${REMIND_EVERY} runs"
+    echo "still failing (down for ${down_for}): no message this time, reminders every ${REMIND_MINUTES} min"
   fi
   exit 1   # a red run: the failure state the next run reads, and GitHub's own failed-run email
 fi
 
-if [ "$EVENT" = "schedule" ] && [ "$prev_failures" -gt 0 ]; then
-  send "✅ saytech-watch: RECOVERED (failing for ~$((prev_failures * RUN_MINUTES)) min)"$'\n'"All ${#targets[@]} check(s) pass.${link}"
+if [ "$EVENT" = "schedule" ] && [ -n "$streak_start" ]; then
+  send "✅ saytech-watch: RECOVERED (down for ${down_for})"$'\n'"All ${#targets[@]} check(s) pass.${link}"
 fi
 echo "all ${#targets[@]} check(s) ok"
 exit 0
