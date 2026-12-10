@@ -37,8 +37,10 @@ schedule, which is a second channel if Telegram itself is down.
 history: the previous scheduled runs and their start times, through the API, with `actions: read`
 ([`history.sh`](history.sh)). That needs no cache, no artifact, no commits and no extra action. It pages back to the
 last successful run, so the outage is measured in **time** from the first failed run: a late or skipped schedule
-doesn't shift the reminders, and a long outage keeps its real length (after ~10 days of history without a success
-it says "at least"). Cancelled or timed-out runs neither count nor break the streak. The cost is that the state
+doesn't shift the reminders, and a long outage keeps its real length. Both ends of every comparison are run start
+times from the API, so a run that starts seconds before the hour mark doesn't repeat a reminder. After ~10 days of
+history without a success the real start is out of reach: the message then says "at least", and the reminder comes
+once per clock hour instead. Cancelled or timed-out runs neither count nor break the streak. The cost is that the state
 covers all URLs together: if a second URL starts failing while the first is already down, it shows up in the next
 hourly reminder, not in an alert of its own. If the history can't be read, the log says
 `history unreadable (HTTP <code>)` (the status code only) and a failing run alerts as if new, saying the history

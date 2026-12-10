@@ -40,10 +40,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # newest first, back to the last success. On an API error history.sh prints
-          # "history unreadable (HTTP <code>)" and watch.sh reports a failure as new (fail loud, not silent).
+          # This run's start, then the previous runs, newest first, back to the last success. On an API error
+          # history.sh prints "history unreadable (HTTP <code>)" and watch.sh reports a failure as new (fail loud).
           if runs=$(./history.sh); then
-            echo "previous runs read: $(wc -w <<<"$runs" | tr -d ' ')"
             echo "runs=${runs}" >> "$GITHUB_OUTPUT"
           else
             echo "history=unreadable" >> "$GITHUB_OUTPUT"
