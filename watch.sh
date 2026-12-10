@@ -7,7 +7,8 @@
 # Environment (all optional; the workflow sets only the first group):
 #   EVENT               schedule | workflow_dispatch                      (default: workflow_dispatch)
 #   PREV_RUNS           the previous completed SCHEDULED runs, newest first, as "conclusion:start-epoch" words
-#                       (history.sh prints this; it pages back to the last success)
+#                       (history.sh prints this; it pages back to the last success), after a first word
+#                       "this:start-epoch": when this run started
 #   HISTORY             "unreadable" when history.sh failed: a failure is then reported as new (fail loud)
 #   DRY_RUN             "true": never send, print the message instead
 #   WATCH_STATUS        "on": also check STATUS_URL (switched on once status.saytech.ae is deployed)
@@ -72,6 +73,7 @@ for run in ${PREV_RUNS:-}; do
   started=${run#*:}
   [[ "$started" =~ ^[0-9]+$ ]] || continue
   case "$conclusion" in
+    this) NOW=$started ;;   # the API's start time of this run, like the ones it is compared with: not the clock
     failure)
       streak_start=$started
       [ -n "$last_failed" ] || last_failed=$started
@@ -87,6 +89,12 @@ fmt_minutes() {
   if [ "$m" -ge 60 ]; then echo "$((m / 60)) h $((m % 60)) min"; else echo "${m} min"; fi
 }
 down_for=""
+# Reminders: one each time another REMIND_MINUTES has passed between the previous failed run's start and this one's.
+# The hours are counted from the start of the outage. With no success in view that start is only the oldest run
+# read, which moves forward with every run: count clock hours instead.
+count_from=$streak_start
+[ "$seen_success" = true ] || count_from=0
+period=$((REMIND_MINUTES * 60))
 if [ -n "$streak_start" ]; then
   down_for="~$(fmt_minutes $((NOW - streak_start)))"
   [ "$seen_success" = true ] || down_for="at least $(fmt_minutes $((NOW - streak_start)))"
@@ -128,8 +136,7 @@ if [ "${#failed[@]}" -gt 0 ]; then
     note=""
     [ "${HISTORY:-}" = "unreadable" ] && note="(The run history could not be read: this may not be new.)"$'\n'
     send "🔴 saytech-watch: DOWN from outside"$'\n'"${report}${note}Reminders every ${REMIND_MINUTES} min while it stays down.${link}"
-  elif [ $(((NOW - streak_start) / (REMIND_MINUTES * 60))) -gt $(((last_failed - streak_start) / (REMIND_MINUTES * 60))) ]; then
-    # another REMIND_MINUTES of downtime has passed since the previous failed run
+  elif [ $(((NOW - count_from) / period)) -gt $(((last_failed - count_from) / period)) ]; then
     send "🔴 saytech-watch: STILL DOWN (${down_for})"$'\n'"${report}${link}"
   else
     echo "still failing (down for ${down_for}): no message this time, reminders every ${REMIND_MINUTES} min"

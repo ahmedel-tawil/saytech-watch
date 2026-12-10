@@ -6,8 +6,11 @@
 # its real start time. On an API error: prints "history unreadable (HTTP <code>)" (the status code only, never
 # the response) to stderr and exits 3.
 #
+# The first word is "this:<start-epoch>": when THIS run started, by the API, so watch.sh compares start times with
+# start times (its own clock runs some seconds later). If that one call fails, the word is left out and said so.
+#
 # Environment: GITHUB_REPOSITORY (owner/repo), GITHUB_RUN_ID (this run, left out), GH_TOKEN (for gh).
-#   --- for local tests only: PER_PAGE (default 100), MAX_PAGES (default 10: 1000 runs, ~10 days at */15)
+#   --- for local tests only: PER_PAGE (default 100), MAX_PAGES (default 10: 1000 runs, ~10 days at 4 an hour)
 set -uo pipefail
 
 PER_PAGE=${PER_PAGE:-100}
@@ -42,4 +45,17 @@ for page in $(seq 1 "$MAX_PAGES"); do
     break
   fi
 done
-echo "${runs[*]:-}"
+
+started=""
+if [ "$RUN_ID" != 0 ]; then
+  errfile=$(mktemp)
+  started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq '.run_started_at | fromdateiso8601' 2>"$errfile")
+  if [[ ! "$started" =~ ^[0-9]+$ ]]; then
+    code=$(grep -oE 'HTTP [0-9]{3}' "$errfile" | head -n 1 | cut -d' ' -f2)
+    echo "this run's start unreadable (HTTP ${code:-unknown}): using the clock" >&2
+    started=""
+  fi
+  rm -f "$errfile"
+fi
+echo "previous runs read: ${#runs[@]}" >&2
+echo "${started:+this:$started }${runs[*]:-}"

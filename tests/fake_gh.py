@@ -2,6 +2,8 @@
 
   GET  .../actions/workflows/watch.yml/runs?...&per_page=N&page=P   runs from $FAKE_RUNS ("id conclusion epoch"
                                                                      lines, newest first), paged like the API
+  GET  .../actions/runs/<id>                                         {"run_started_at": $FAKE_STARTED (epoch)},
+                                                                     or a 404 when that is not set
   GET  .../actions/workflows/<wf>                                    {"state": $FAKE_STATE_<wf, . as _>}
   PUT  .../actions/workflows/<wf>/enable                             recorded as "ENABLE <wf>"
 Every call is recorded in $FAKE_GH_LOG. $FAKE_GH_FAIL=<code> makes every call fail the way gh does (exit 1, an
@@ -12,6 +14,11 @@ import os
 import subprocess
 import sys
 import urllib.parse
+
+
+def iso(epoch):
+    return datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 args = sys.argv[1:]
 assert args[0] == "api", args
@@ -44,8 +51,13 @@ if parts[-1] == "runs":
     rows = rows[(page - 1) * per_page: page * per_page]
     body = {"total_count": len(rows), "workflow_runs": [
         {"id": int(i), "conclusion": c, "status": "completed",
-         "run_started_at": datetime.datetime.fromtimestamp(int(t), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+         "run_started_at": iso(t)}
         for i, c, t in rows]}
+elif parts[-2] == "runs":
+    if not os.environ.get("FAKE_STARTED"):
+        sys.stderr.write("gh: Not Found SECRET-RESPONSE-TEXT (HTTP 404)\n")
+        sys.exit(1)
+    body = {"id": int(parts[-1]), "run_started_at": iso(os.environ["FAKE_STARTED"])}
 elif parts[-1] == "enable" and method == "PUT":
     with open(os.environ["FAKE_GH_LOG"], "a") as log:
         log.write(f"ENABLE {parts[-2]}\n")
