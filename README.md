@@ -17,8 +17,12 @@ no third-party actions.
 Every check is `curl -fsS -m 20 --retry 3`: an HTTP error, a timeout or a TLS error counts as a failure, after 3
 retries.
 
-Schedule: every 15 minutes (`*/15 * * * *`). GitHub runs schedules on a best-effort basis: a run can start late,
-and under heavy load one can be skipped.
+Schedule: four times an hour (`7,22,37,52 * * * *`), off the busy quarter hours. **GitHub does not promise this.** It
+documents that scheduled runs can be delayed or dropped under load. In a sample of 30 other public repositories with a
+15-minute schedule (December 2026), 12 got about 90 runs a day and 18 only about 3, with gaps of about 8 hours and
+up to 26. An outage between two runs is not seen, and the first alert can be as late as the gap.
+Check what this repository really gets:
+`gh run list -R ahmedel-tawil/saytech-watch --workflow watch.yml --event schedule`.
 
 ## Alerts
 
@@ -27,7 +31,7 @@ One Telegram message, without a repeat storm:
 | Situation | Message |
 |---|---|
 | first failing run | 🔴 **DOWN from outside**, with each failing URL and curl's reason |
-| still failing | nothing, except once each time another hour of downtime has passed: 🔴 **STILL DOWN (~2 h 0 min)** |
+| still failing | nothing, except once each time another hour of downtime has passed: 🔴 **STILL DOWN (~2 h 0 min)**. Runs more than an hour apart: one per run |
 | first passing run after failures | ✅ **RECOVERED (down for ~3 h 15 min)** |
 
 A failing run also ends red. GitHub then sends its own "workflow failed" email to the user who last changed the

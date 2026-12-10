@@ -4,7 +4,7 @@ name: watch
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7,22,37,52 * * * *" # four an hour, off the busy quarter hours; GitHub may still start far fewer
   workflow_dispatch:
     inputs:
       dry_run:

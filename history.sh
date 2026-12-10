@@ -10,7 +10,7 @@
 # start times (its own clock runs some seconds later). If that one call fails, the word is left out and said so.
 #
 # Environment: GITHUB_REPOSITORY (owner/repo), GITHUB_RUN_ID (this run, left out), GH_TOKEN (for gh).
-#   --- for local tests only: PER_PAGE (default 100), MAX_PAGES (default 10: 1000 runs, ~10 days at */15)
+#   --- for local tests only: PER_PAGE (default 100), MAX_PAGES (default 10: 1000 runs, ~10 days at 4 an hour)
 set -uo pipefail
 
 PER_PAGE=${PER_PAGE:-100}
