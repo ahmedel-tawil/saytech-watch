@@ -110,28 +110,38 @@ hist() {  # hist <ENV=VALUE ...>: runs history.sh; sets out (stdout), err (stder
         GITHUB_REPOSITORY=owner/saytech-watch GITHUB_RUN_ID=999999 "$@" ./history.sh 2>"$tmp/err")
   rc=$?; err=$(cat "$tmp/err"); calls=$(grep -c '^GET ' "$FAKE_GH_LOG")
 }
-check() {  # check <name> <condition...>
+# check <name> <one command>. ONE condition per check: in `check "..." [ A ] && [ B ]` the shell ends the check at
+# the first &&, so B is never counted. The guard at the end of this file refuses that form.
+check() {
   local name=$1; shift
   if "$@"; then pass=$((pass + 1)); printf 'PASS  %s\n' "$name"
   else fail=$((fail + 1)); printf 'FAIL  %s\n  out=%s\n  err=%s\n  rc=%s calls=%s\n' "$name" "${out:0:200}" "$err" "$rc" "$calls"; fi
 }
 words() { wc -w <<<"$1" | tr -d ' '; }
+has() { grep -qF -- "$2" <<<"$1"; }     # has <text> <fixed string>
+lacks() { ! has "$1" "$2"; }
 
 { for i in $(seq 1 150); do echo "$((5000 - i)) failure $((T - 900 * i))"; done; echo "4000 success $((T - 900 * 151))"
   for i in $(seq 1 60); do echo "$((3000 - i)) failure $((T - 900 * (151 + i)))"; done; } > "$FAKE_RUNS"
 hist PER_PAGE=100
-check "history: pages back until a success (2 pages)"        [ "$rc" = 0 ] && [ "$calls" = 2 ] && [ "$(words "$out")" = 151 ]
+check "history: pages back until a success: exit 0"          [ "$rc" = 0 ]
+check "  ...2 pages"                                          [ "$calls" = 2 ]
+check "  ...151 runs"                                         [ "$(words "$out")" = 151 ]
 check "history: newest first, conclusion:epoch from the API" [ "${out%% *}" = "failure:$((T - 900))" ]
 check "history: stops at the success"                        [ "${out##* }" = "success:$((T - 900 * 151))" ]
 hist PER_PAGE=100 MAX_PAGES=1
-check "history: stops at MAX_PAGES with no success in view"  [ "$rc" = 0 ] && [ "$calls" = 1 ] && [ "$(words "$out")" = 100 ]
+check "history: no success in view: exit 0"                  [ "$rc" = 0 ]
+check "  ...stops at MAX_PAGES"                               [ "$calls" = 1 ]
+check "  ...100 runs"                                         [ "$(words "$out")" = 100 ]
 printf '%s\n' "999999 failure $((T - 60))" "41 success $((T - 900))" > "$FAKE_RUNS"
 hist
-check "history: leaves this run out; a short page ends it"   [ "$out" = "success:$((T - 900))" ] && [ "$calls" = 1 ]
+check "history: leaves this run out"                         [ "$out" = "success:$((T - 900))" ]
+check "  ...a short page ends it"                             [ "$calls" = 1 ]
 hist FAKE_GH_FAIL=403
-check "history unreadable: exit 3, the status code only"      [ "$rc" = 3 ] && [ "$err" = "history unreadable (HTTP 403)" ] && [ -z "$out" ]
-# shellcheck disable=SC2016  # $0 and $1 belong to the inner bash
-check "history unreadable: no response text printed"          bash -c '! grep -q SECRET-RESPONSE <<<"$0$1"' "$out" "$err"
+check "history unreadable: exit 3"                           [ "$rc" = 3 ]
+check "  ...the status code only"                             [ "$err" = "history unreadable (HTTP 403)" ]
+check "  ...no runs printed"                                  [ -z "$out" ]
+check "  ...no response text printed"                         lacks "$out$err" SECRET-RESPONSE
 
 # --- over consecutive runs: history.sh → watch.sh, each run's outcome added to the history -------------------------
 # simulate <failing runs> <step before which a cancelled run is inserted, or 0>: one success, then <n> failing
@@ -169,7 +179,9 @@ check "same with a cancelled run in it: 1 DOWN"               [ "$(count 'DOWN f
 check "  ...7 hourly reminders"                               [ "$(count 'STILL DOWN')" = 7 ]
 check "  ...RECOVERED ~7 h 45 min (the cancelled 15 min count)" [ "$(count 'RECOVERED (down for ~7 h 45 min)')" = 1 ]
 simulate 3 0
-check "3 failing runs: DOWN, no reminder, RECOVERED ~45 min"   [ "$(count 'DOWN from outside')" = 1 ] && [ "$(count 'STILL DOWN')" = 0 ] && [ "$(count 'RECOVERED (down for ~45 min)')" = 1 ]
+check "3 failing runs: 1 DOWN"                               [ "$(count 'DOWN from outside')" = 1 ]
+check "  ...no reminder"                                      [ "$(count 'STILL DOWN')" = 0 ]
+check "  ...RECOVERED ~45 min"                                [ "$(count 'RECOVERED (down for ~45 min)')" = 1 ]
 
 # --- keepalive.sh (fake gh) --------------------------------------------------------------------------------------
 keep() {
@@ -178,16 +190,28 @@ keep() {
   rc=$?; err=""; calls=$(grep -c '^ENABLE ' "$FAKE_GH_LOG")
 }
 keep FAKE_STATE_watch_yml=active FAKE_STATE_keepalive_yml=disabled_inactivity
-check "keepalive: active and disabled_inactivity are enabled" [ "$rc" = 0 ] && [ "$calls" = 2 ]
+check "keepalive: active and disabled_inactivity: exit 0"    [ "$rc" = 0 ]
+check "  ...both enabled"                                     [ "$calls" = 2 ]
 keep FAKE_STATE_watch_yml=disabled_manually FAKE_STATE_keepalive_yml=active
-check "keepalive: a manual pause is left alone"               [ "$rc" = 0 ] && [ "$calls" = 1 ] && grep -q '^ENABLE keepalive.yml$' "$FAKE_GH_LOG"
-check "  ...and it says so"                                   grep -q 'skipped: watch.yml is disabled_manually' <<<"$out"
+check "keepalive: a manual pause: exit 0"                    [ "$rc" = 0 ]
+check "  ...the paused workflow is NOT enabled"               lacks "$(cat "$FAKE_GH_LOG")" "ENABLE watch.yml"
+check "  ...the other one is"                                 has "$(cat "$FAKE_GH_LOG")" "ENABLE keepalive.yml"
+check "  ...and it says so"                                   has "$out" "skipped: watch.yml is disabled_manually"
 keep FAKE_STATE_watch_yml=disabled_fork
-check "keepalive: an unknown state is left alone and named"    [ "$calls" = 1 ] && grep -q 'skipped: watch.yml (state: disabled_fork)' <<<"$out"
+check "keepalive: an unknown state is NOT enabled"           lacks "$(cat "$FAKE_GH_LOG")" "ENABLE watch.yml"
+check "  ...only the other workflow is"                       [ "$calls" = 1 ]
+check "  ...and it is named"                                  has "$out" "skipped: watch.yml (state: disabled_fork)"
 keep DRY_RUN=true
-check "keepalive: dry run enables nothing"                    [ "$calls" = 0 ] && grep -q 'would enable: watch.yml (was active)' <<<"$out"
+check "keepalive: dry run enables nothing"                   [ "$calls" = 0 ]
+check "  ...and says what it would do"                        has "$out" "would enable: watch.yml (was active)"
 keep FAKE_GH_FAIL=404
-check "keepalive: unreadable state: red, status code only"    [ "$rc" = 1 ] && [ "$calls" = 0 ] && grep -q 'state unreadable (HTTP 404)' <<<"$out" && ! grep -q SECRET-RESPONSE <<<"$out"
+check "keepalive: unreadable state: red"                     [ "$rc" = 1 ]
+check "  ...nothing enabled"                                  [ "$calls" = 0 ]
+check "  ...the status code is printed"                       has "$out" "state unreadable (HTTP 404)"
+check "  ...no response text printed"                         lacks "$out" SECRET-RESPONSE
+
+# --- these tests themselves -----------------------------------------------------------------------------------------
+check "every check has ONE condition (nothing after it)"     [ -z "$(grep -nE '^ *check .*([&][&]|[|][|])' tests/run.sh)" ]
 
 echo "----"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
